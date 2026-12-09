@@ -317,7 +317,9 @@ class DistributedHydrologyGenerator(Component):
         # self._map_nmg1_links_to_nmg2_links()
         # self.LinkMapper, self.LinkMapL , self.LinkOffsetL= self.gtm.map_nmg1_links_to_nmg2_links(self.xyDF,self.xyDF_d)
         
-        self.LinkMapper = gt.map_nmg1_links_to_nmg2_links(self._nmgrid, self._nmgrid_d, number_of_points = 11)
+        # TODO, this is a temporary fix to the new LinkMapper format, final fix is to change DHG to read LinkMapper as an array rather than dict
+        #self.LinkMapper = gt.map_nmg1_links_to_nmg2_links(self._nmgrid, self._nmgrid_d, number_of_points = 11)
+        self.LinkMapper = dict(enumerate(gt.map_nmg1_links_to_nmg2_links(self._nmgrid, self._nmgrid_d, number_of_points = 11)))
         print('mapped links')
         # aggregate flow time series
         self._resample_flow()
@@ -353,13 +355,13 @@ class DistributedHydrologyGenerator(Component):
     
         else:       
             if self.flow_metric == 'max':
-                self._streamflowonly_ag = self._streamflowonly.resample(self.tag).max().fillna(method='ffill') #convert sub  hourly obs to hourly
+                self._streamflowonly_ag = self._streamflowonly.resample(self.tag).max().ffill() #convert sub  hourly obs to hourly
     
             elif self.flow_metric == 'mean':
-                self._streamflowonly_ag = self._streamflowonly.resample(self.tag).mean().fillna(method='ffill') #convert sub  hourly obs to hourly
+                self._streamflowonly_ag = self._streamflowonly.resample(self.tag).mean().ffill() #convert sub  hourly obs to hourly
         
             elif self.flow_metric == 'min':
-                self._streamflowonly_ag = self._streamflowonly.resample(self.tag).min().fillna(method='ffill') #convert sub  hourly obs to hourly
+                self._streamflowonly_ag = self._streamflowonly.resample(self.tag).min().ffill() #convert sub  hourly obs to hourly
 
     def _prep_depth_to_watertable(self):
         """Prepare DHG for generating depth to soil water values at
@@ -429,7 +431,7 @@ class DistributedHydrologyGenerator(Component):
         doy = []
         for i,y in enumerate(YEAR):
             # inital random date
-            q_i = self.maker.uniform(0,1,1)
+            q_i = self.maker.uniform(0,1,1)[0]
             jd = int(self.intp(self.date_quantile, self.date_day, q_i)) # julian day
             
             # make sure date at least 30 days apart from all other dates
@@ -437,7 +439,7 @@ class DistributedHydrologyGenerator(Component):
                 # while date is within 30 days of any other date, keep resampling a date.
                 while (np.abs(YEAR[0:i]*365+np.array(doy[0:i])-
                             (YEAR[i]*365+jd))<30).all():
-                    q_i = self.maker.uniform(0,1,1)
+                    q_i = self.maker.uniform(0,1,1)[0]
                     jd = int(self.intp(self.date_quantile, self.date_day, q_i))
                     
      

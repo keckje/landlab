@@ -316,7 +316,8 @@ def choose_unique(
 def map_nmg_links_to_rmg_coincident_nodes( # map_network_links_to_nodes
     grid, nmgrid, link_nodes, remove_duplicates=False
 ):
-    """Map links of a network model grid to all coincident raster model grid
+    """OLD VERSION, KEPT HERE AS I UPDATE MWRo
+    Map links of a network model grid to all coincident raster model grid
     nodes (nodes whose associated cell intersect the link). Each coincident raster model
     grid node is defined in terms of its x and y coordinates, the link it is mapped to
     and the downstream distance of the node on the link. The downstream distance
@@ -383,7 +384,7 @@ def map_nmg_links_to_rmg_coincident_nodes( # map_network_links_to_nodes
         )
 
     nmg_link_to_rmg_coincident_nodes_mapper = {
-        "linkID": np.concatenate(linkIDs_list),
+        "link_ID": np.concatenate(linkIDs_list),
         "coincident_node": np.concatenate(nodes_list),
         "x": np.concatenate(Xs_list),
         "y": np.concatenate(Ys_list),
@@ -737,17 +738,19 @@ def map_channel_nodes_to_network_links(
     remove_small_trib_ratio:float | None = None,
     number_of_points_per_link: float = 100,
 ) -> dict[str, NDArray]:
-    """Map the links of a NetworkModelGrid to the nodes of a ModelGrid.
-
-    This function finds each ModelGrid (e.g., raster model grid) node 
-    that is coincident with a NetworkModelGrid link (nodes whose associated 
-    cell intersects the link). Each coincident cellular-type ModelGrid
-    node is then recorded in a mapper dictionary (nmg_link_to_mg_coincident_nodes_mapper)
-    in terms of its x and y coordinates, the link it is mapped to, and
-    the downstream distance of the node on the link.The downstream distance
-    of the node on the link is defined as the distance from the upstream 
-    end (tail) of the link to the first (most downstream) point within
-    the node's cell.
+    """TODO - make this a universal function, so that any grid can be used
+    change name to  map_channel_nodes_to_network_links => done
+    
+    Map channel nodes or any other series of nodes on one grid to
+    the closest link location on a network model grid. 
+    
+    This function finds the closest Network Model Grid link location for
+    each channel node. Network Model Grid link location is described
+    in terms of link id and distance down link, measured from the inlet node (tail)
+    of the link. This information is recorded in a mapper dictionary 
+    (network_link_to_channel_nodes_mapper) along with the drainage area 
+    to the link and the node. These two values are used to filter out 
+    any nodes that may be erronously matched to link when a remove_small_trib_ratio is provided.
 
 
     Parameters
@@ -920,8 +923,7 @@ def map_rmg_nodes_to_nmg_links( # map_channel_nodes_to_network_links
     rmg_nodes,
     remove_small_trib_ratio=None,
 ):
-    """TODO - make this a universal function, so that any grid can be used
-    change name to map_mg_nodes_to_nmg_linnks 
+    """OLD VERSION, KEPT HERE AS I UPDATE MWRo
     Map the raster model grid channel nodes or any other series of nodes to
     the closest network model grid location. Network model grid location is described
     in terms of link id and distance down link, measured from the inlet node (tail)
@@ -1345,7 +1347,7 @@ def transfer_nmg_link_field_to_rmg_channel_node_field( # transfer_network_link_f
         value = nmgrid.at_link[nmg_field][link]
         # link_nodes =  cn_to_nmg_link_mapper['coincident_node'][cn_to_nmg_link_mapper['linkID'] == link]
         link_nodes = cn_to_nmg_link_mapper["node"][
-            cn_to_nmg_link_mapper["linkID"] == link
+            cn_to_nmg_link_mapper["link_id"] == link
         ]
         grid.at_node[rmg_field][link_nodes] = value
 
@@ -1368,7 +1370,7 @@ def transfer_rmg_channel_node_field_to_nmg_link_field( # transfer_channel_node_v
     for i, link in enumerate(nmgrid.active_links):
         # link_nodes =  cn_to_nmg_link_mapper['coincident_node'][cn_to_nmg_link_mapper['linkID'] == link]
         link_nodes = cn_to_nmg_link_mapper["node"][
-            cn_to_nmg_link_mapper["linkID"] == link
+            cn_to_nmg_link_mapper["link_id"] == link
         ]
         if len(link_nodes) > 0:  # if link_nodes is not empty
             if metric == "mean":

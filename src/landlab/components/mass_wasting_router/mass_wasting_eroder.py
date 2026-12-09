@@ -189,12 +189,15 @@ class MassWastingEroder(Component):
         
 
     def map_channel_and_terrace_nodes_to_links(self):
-        self.xyDF = gt.map_nmg_links_to_rmg_coincident_nodes(self._grid, 
+        self.xyDF = gt.map_network_links_to_nodes(self._grid, 
                                                   self._nmgrid, 
                                                   gt.get_link_nodes(self._nmgrid), 
                                                   remove_duplicates = True)
         
         self.cn_to_nmg_link_mapper = gt.map_rmg_nodes_to_nmg_links(self._grid, self.xyDF, self.channel_and_terrace_nodes)
+        
+        # TODO update map_rmg_nodes_to_nmg_links function to newer version (map_channel_nodes_to_network_links) and modify code below to work with new dict keys
+        # self.cn_to_nmg_link_mapper = gt.map_channel_nodes_to_network_links(self._grid, self._nmgrid, gt.get_link_nodes(self._nmgrid), self.channel_and_terrace_nodes)
 
 
         
@@ -499,8 +502,8 @@ class MassWastingEroder(Component):
                 
                 mask = self.cn_to_nmg_link_mapper['node'] == FEDn
                 mwlink = OrderedDict({'mw_unit':h,'pulse_volume':self.FEV[h],
-                                      'raster_grid_cell_#':FEDn,'link_#':int(self.cn_to_nmg_link_mapper['linkID'][mask]),
-                                      'coincident node':int(self.cn_to_nmg_link_mapper['coincident_node'][mask]),
+                                      'raster_grid_cell_#':FEDn,'link_#':int(self.cn_to_nmg_link_mapper['link_id'][mask][0]),
+                                      'coincident node':int(self.cn_to_nmg_link_mapper['coincident_node'][mask][0]),
                                       'link_downstream_distance':self.cn_to_nmg_link_mapper['coincident_node_downstream_dist'][mask]})
                
                 Lmwlink.append(mwlink)
