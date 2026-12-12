@@ -101,6 +101,7 @@ class LandslideProbabilityRecharge(LandslideProbabilityBase):
         groundwater__recharge_standard_deviation=None,
         groundwater__recharge_HSD_inputs=[],
         seed=0,
+        **kwargs
         ):
         
         """
@@ -144,7 +145,8 @@ class LandslideProbabilityRecharge(LandslideProbabilityBase):
         super().__init__(grid, 
                          number_of_iterations, 
                          g,
-                         seed)
+                         seed,
+                         **kwargs)
         
         self._groundwater__recharge_distribution = groundwater__recharge_distribution
         self._recharge_min = groundwater__recharge_min_value

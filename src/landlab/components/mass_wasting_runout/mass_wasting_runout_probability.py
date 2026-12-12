@@ -232,12 +232,12 @@ class MassWastingRunoutProbability(Component):
             # update slpc
             q = self._parameter_cdf['slpc'][0]
             vals = self._parameter_cdf['slpc'][1]
-            self.MWR.slpc =self._generate_val(q,vals)
+            self.MWR.slpc =np.ones(self._grid.number_of_nodes)*self._generate_val(q,vals)
             
             # update qsc
-            q = self._parameter_cdf['SD'][0]
-            vals = self._parameter_cdf['SD'][1]
-            self.MWR.SD = self._generate_val(q,vals)
+            q = self._parameter_cdf['qsc'][0]
+            vals = self._parameter_cdf['qsc'][1]
+            self.MWR.qsc = self._generate_val(q,vals)
     
             self.MWR.run_one_step()
             
@@ -302,7 +302,7 @@ def generate_cdf(results, parameter, labloc = [0.75,0.75], fs = 14):
     results : pandas dataframe
         table from calibrator that summarizes calibration run and includes the sampled parameter space
     parameter : str
-        'slpc' or  'SD', which are Sc and qsc in the paper
+        'slpc' or  'qsc', which are Sc and qsc in the paper
 
     Returns
     -------
@@ -314,7 +314,7 @@ def generate_cdf(results, parameter, labloc = [0.75,0.75], fs = 14):
     col = 'candidate_value_'+parameter
 
     def lbl(col): 
-        lb = {'candidate_value_SD':'$qs_c$', 'candidate_value_slpc':'$S_c$'}
+        lb = {'candidate_value_qsc':'$qs_c$', 'candidate_value_slpc':'$S_c$'}
         return lb[col]
 
     fig, ax = plt.subplots(figsize = (1.4,.9))
