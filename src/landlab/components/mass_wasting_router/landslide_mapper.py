@@ -120,12 +120,11 @@ class LandslideMapper(Component):
         if 'flow__receiver_node' in grid.at_node:
             self.frnode = grid.at_node['flow__receiver_node']
             self.xdif = grid.node_x[self.frnode]-grid.node_x # change in x from node to receiver node
-            self.ydif = (grid.node_y[self.frnode]-grid.node_y)*-1 #, change in y from node to receiver node...NOTE: flip direction of y axis so that up is positve
+            self.ydif = grid.node_y[self.frnode]-grid.node_y # change in y from node to receiver node, positive = north (up the grid rows)
 
 
             # self.frnode = grid.at_node['flow__receiver_node']
             # self.xdif = grid.node_x[self.frnode]-grid.node_x[self.rnodes] # change in x from node to receiver node
-            # self.ydif = (grid.node_y[self.frnode]-grid.node_y[self.rnodes])*-1 #, change i
 
         else:
             raise FieldError(
@@ -168,22 +167,27 @@ class LandslideMapper(Component):
 
 
     def _extractLSCells(self):
-        '''extracts the node id numbers of all nodes that have a MW__probabiliity
-        larger than the user specified threshold
+        '''extracts the node id numbers of all nodes whose mass__wasting_potential
+        meets the user specified threshold: >= threshold for "greater_than"
+        (e.g. landslide probability), <= threshold for "less_than" (e.g. factor
+        of safety). A value equal to the threshold is extracted. Only core
+        nodes are extracted: boundary nodes (open or closed) are not part of
+        landlab's flow routing (they drain to themselves), and NaN values are
+        never extracted.
         '''
         a = self.mwprob
 
-        type(a) # np array
-
-        # keep as (nxr)x1 array, convert to pd dataframe
-        # a_df = pd.DataFrame(a)
         if self.threshold_type == 'greater_than':
-            mask = a > self.mass_wasting_threshold
+            mask = a >= self.mass_wasting_threshold
         elif self.threshold_type == 'less_than':
-            mask = a < self.mass_wasting_threshold
+            mask = a <= self.mass_wasting_threshold
         else:
-            raise FieldError(
-                'not an accepted threshold type!')
+            raise ValueError(
+                "threshold_type must be 'greater_than' or 'less_than', "
+                "not {!r}".format(self.threshold_type))
+
+        # only core nodes: boundary nodes have no flow direction
+        mask &= self._grid.status_at_node == self._grid.BC_NODE_IS_CORE
 
         # boolean list of which grid cells are landslides
         self._this_timesteps_landslides = mask
@@ -206,43 +210,48 @@ class LandslideMapper(Component):
             gr - number of rows in grid
             gc - number of columns in grid
             n - cell number other cells are adjacent to
-            ac - node numbers
-            acn - a
+            ac - node numbers of the adjacent cells
+            acn - position of each adjacent cell, clockwise from north:
+                  0 N, 1 NE, 2 E, 3 SE, 4 S, 5 SW, 6 W, 7 NW
+                  north is up the grid rows (+y, node n + gc), as in landlab
+            
+            Cells on the grid edges and corners have only the neighbors that
+            exist; ac and acn are ordered by position.
             
             #change to use mg.adjacent_nodes_at_node[] and mg.diagonal_adjacent_nodes_at_node[]
     
             '''           
             gc = self._grid.shape[1] #number of columns
             gr = self._grid.shape[0] #number of rows
-            u = n-gc
-            ur = n-gc+1
-            r = n+1
-            br = n+gc+1
-            b = n+gc
-            bl = n+gc-1
-            l = n-1
-            ul = n-gc-1   
+            u = n+gc        # N
+            ur = n+gc+1     # NE
+            r = n+1         # E
+            br = n-gc+1     # SE
+            b = n-gc        # S
+            bl = n-gc-1     # SW
+            l = n-1         # W
+            ul = n+gc-1     # NW
             
             
-            if n == 0:                      #top left corner
+            if n == gr*gc-gc:               #top left corner
                 ac = [r,br,b]
                 acn = [2,3,4]               #flow direction index
-            elif n == gc-1:                 #top right corner
+            elif n == gr*gc-1:              #top right corner
                 ac = [b,bl,l]
                 acn = [4,5,6]
-            elif n == gr*gc-1:              #bottom right corner
+            elif n == gc-1:                 #bottom right corner
                 ac = [u,l,ul]  
                 acn = [0,6,7]
-            elif n == gr*gc-gc:             #bottom left corner
+            elif n == 0:                    #bottom left corner
                 ac = [u,ur,r]
                 acn = [0,1,2]
-            elif n<gc-1 and n>0:            #top side
+            elif n<gr*gc-1 and n>gr*gc-gc:  #top side
                 ac = [r,br,b,bl,l]
                 acn = [2,3,4,5,6]
             elif n%gc == gc-1:              #right side
                 ac = [u,b,bl,l,ul]
                 acn = [0,4,5,6,7]
-            elif n<gr*gc-1 and n>gr*gc-gc:  #bottom side
+            elif n<gc-1 and n>0:            #bottom side
                 ac = [u,ur,r,l,ul]
                 acn = [0,1,2,6,7]
             elif n%gc == 0:                 #left side
@@ -609,7 +618,7 @@ class LandslideMapper(Component):
                                     })
                 LSclump[c] = dff
     
-                # modify DEM and soil thickness in mapper?
+                # modify DEM and soil thickness in mapper? No, leave this for runout model
                 # subtract 90% of soil depth from dem,
                 # self._grid.at_node['topographic__elevation'][df1.cell] = self._grid.at_node['topographic__elevation'][df1.cell] - 0.9*self._grid.at_node['soil__thickness'][df1.cell]
     
