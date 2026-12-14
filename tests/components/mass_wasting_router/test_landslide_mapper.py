@@ -7,6 +7,9 @@ from landlab import RasterModelGrid
 from landlab.components.mass_wasting_router import LandslideMapper
 
 from .landslide_mapper_test_grids import add_mapper_inputs
+from .landslide_mapper_test_grids import kunamaskt_expected
+from .landslide_mapper_test_grids import kunamaskt_mapper_kwds
+from .landslide_mapper_test_grids import make_kunamaskt_grid
 
 
 # --- _extractLSCells ---------------------------------------------------------
@@ -173,10 +176,12 @@ def test_AdjCells(planar_n_mapper, node, expected_ac, expected_acn):
     np.testing.assert_array_equal(acn, expected_acn)
 
 
-def test_AdjCells_every_node_non_square_grid():
-    """On a 5 x 7 grid, every node's neighbors are exactly the existing nodes at
-    the 8 surrounding positions, each with the right position number."""
-    grid = RasterModelGrid((5, 7), xy_spacing=10.0)
+@pytest.mark.parametrize("shape", [(5, 7), (7, 5), (3, 3), (3, 8)])
+def test_AdjCells_every_node(shape):
+    """On grids of several shapes (non-square, and small grids where every node
+    is on an edge), every node's neighbors are exactly the existing nodes at the
+    8 surrounding positions, each with the right position number."""
+    grid = RasterModelGrid(shape, xy_spacing=10.0)
     grid.add_field("topographic__elevation", 0.7 * grid.node_y, at="node")
     add_mapper_inputs(grid, 0.0)
     lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
@@ -191,6 +196,19 @@ def test_AdjCells_every_node_non_square_grid():
         ]
         ac, acn = lm.AdjCells(node)
         assert list(zip(acn, ac)) == expected, f"node {node}"
+
+
+def test_AdjCells_lists_closed_neighbors(make_grid):
+    """Neighbors are found from the grid geometry only: closed neighbors are
+    still listed (closed nodes are never landslide cells and have no flow
+    direction, which is how the mapper excludes them)."""
+    grid = make_grid("planar", "N")
+    grid.status_at_node[[64, 66, 77]] = grid.BC_NODE_IS_CLOSED
+    add_mapper_inputs(grid, 0.0)
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    ac, acn = lm.AdjCells(65)
+    assert ac == [77, 78, 66, 54, 53, 52, 64, 76]
+    assert acn == [0, 1, 2, 3, 4, 5, 6, 7]
 
 
 # --- NotDivergent -------------------------------------------------------------
@@ -308,3 +326,375 @@ def test_NotDivergent_every_core_node(terrain_grid):
         np.testing.assert_array_equal(
             lm.NotDivergent(node, ac, acn), expected, err_msg=f"node {node}"
         )
+
+
+def test_NotDivergent_missing_neighbor_is_never_accepted(make_grid):
+    """-1 (landlab's marker for a missing neighbor) is never accepted, so
+    landlab's adjacent-node arrays can be passed in unfiltered."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    # node 65's straight neighbors, then a missing one
+    np.testing.assert_array_equal(lm.NotDivergent(65, [77, 66, 53, 64, -1]), [True] * 4 + [False])
+
+
+def test_NotDivergent_pit_accepts_only_neighbors_draining_into_it(make_grid):
+    """A core node that drains to itself (a pit) accepts exactly the neighbors
+    that drain into it."""
+    grid = make_grid("convergent", "N")
+    # dig a pit at node 65, just deeper than the 7 m drop to its downslope
+    # neighbor, so some neighbors drain into it and some do not
+    grid.at_node["topographic__elevation"][65] -= 8.0
+    add_mapper_inputs(grid, 0.0)
+    receiver = grid.at_node["flow__receiver_node"]
+    assert receiver[65] == 65
+
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    ac, acn = lm.AdjCells(65)
+    expected = receiver[ac] == 65
+    assert expected.any() and not expected.all()
+    np.testing.assert_array_equal(lm.NotDivergent(65, ac, acn), expected)
+
+
+def test_clump_links_match_per_cell_rule(make_grid):
+    """The vectorized links between landslide cells are exactly the per-cell
+    groups from GroupAdjacentLScells."""
+    rng = np.random.default_rng(0)
+    for terrain, aspect in [("convergent", "SE"), ("divergent", "W"), ("planar", "NE")]:
+        grid = make_grid(terrain, aspect)
+        add_mapper_inputs(grid, rng.uniform(0, 1, grid.number_of_nodes))
+        lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+        cells, neighbors = lm._clump_links()
+        links = set(zip(cells.tolist(), neighbors.tolist()))
+        expected = {
+            (int(v), int(u)) for v in lm.LS_cells for u in lm.GroupAdjacentLScells(v)[1:]
+        }
+        assert links == expected, (terrain, aspect)
+
+
+@pytest.mark.parametrize(
+    "landslide_nodes, min_mw_cells, expected",
+    [
+        # a chain 64-65-66 flowing N: 64 and 66 are not adjacent but both link
+        # to 65, so all three are one clump (the original merge loop split this)
+        ([64, 65, 66], 1, [[64, 65, 66]]),
+        # two separate chains, ordered by their lowest node
+        ([64, 65, 66, 100, 101], 1, [[64, 65, 66], [100, 101]]),
+        # a single isolated cell is a clump of one...
+        ([65], 1, [[65]]),
+        # ...unless min_mw_cells (cell plus its linked neighbors) is 2
+        ([65], 2, []),
+        ([65, 66], 2, [[65, 66]]),
+    ],
+    ids=["chain", "two-clumps", "single", "single-below-min", "pair-meets-min"],
+)
+def test_clumps(make_grid, landslide_nodes, min_mw_cells, expected):
+    grid = make_grid("planar", "N")
+    potential = np.zeros(grid.number_of_nodes)
+    potential[landslide_nodes] = 1.0
+    add_mapper_inputs(grid, potential)
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5, min_mw_cells=min_mw_cells)
+    assert [c.tolist() for c in lm._clumps()] == expected
+
+
+def test_two_dimensional_receivers_raise(make_grid):
+    """Multiple-flow-direction receivers are rejected with a clear error."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["flow__receiver_node"] = np.tile(
+        grid.at_node["flow__receiver_node"][:, None], (1, 8)
+    )
+    with pytest.raises(ValueError, match="single-receiver"):
+        LandslideMapper(grid, mass_wasting_threshold=0.5)
+
+
+def test_run_one_step_uses_current_flow_directions(make_grid):
+    """Flow directions are re-read at every run_one_step."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    np.testing.assert_array_equal(lm._flow_step[65], [0, 1])  # N
+
+    # the terrain changes to an E-facing slope and flow is re-routed
+    grid.at_node["topographic__elevation"][:] = -0.7 * grid.node_x + 100.0
+    add_mapper_inputs(grid, 0.0)
+    lm.run_one_step()
+    np.testing.assert_array_equal(lm._flow_step[65], [1, 0])  # E
+
+
+# --- Kunamaskt Creek regression test -------------------------------------------
+# Real DEM, soil depth and LandslideProbability output from
+# Kunamaskt_LP_LM_setup.py. The expected output is the mapper's own output
+# when the data were saved, so this test fails if the mapper's results change.
+# Case 0: the setup script's settings (threshold 0.99, 11 landslide cells).
+# Case 1: threshold 0.8 (815 landslide cells, 311 clumps, some sharing
+#   downslope nodes).
+# Case 2: threshold 0.8, combine_clumps_with_shared_downslope_nodes=True
+#   (301 clumps).
+
+
+@pytest.mark.parametrize(
+    "case",
+    [0, 1, 2],
+    ids=["setup-script-threshold-0.99", "threshold-0.8", "threshold-0.8-combine"],
+)
+def test_kunamaskt_regression(kunamaskt_data, case):
+    grid = make_kunamaskt_grid(kunamaskt_data)
+    expected = kunamaskt_expected(kunamaskt_data, case)
+
+    lm = LandslideMapper(grid, **kunamaskt_mapper_kwds(kunamaskt_data, case))
+    lm.run_one_step()
+
+    np.testing.assert_array_equal(lm.LS_cells, expected["LS_cells"])
+    clumps = [clump["cell"] for clump in lm.LSclump.values()]
+    assert len(clumps) == len(expected["clumps"]), (
+        f"{len(clumps)} clumps, expected {len(expected['clumps'])}"
+    )
+    for k, (got, exp) in enumerate(zip(clumps, expected["clumps"])):
+        np.testing.assert_array_equal(got, exp, err_msg=f"clump {k}")
+    assert list(lm.LS_df) == kunamaskt_data["LS_df_columns"].tolist()
+    LS_df_values = np.column_stack([lm.LS_df[key] for key in lm.LS_df]).astype(float)
+    np.testing.assert_allclose(LS_df_values, expected["LS_df_values"])
+    for name in (
+        "mass__wasting_id",
+        "mass__wasting_events",
+        "mass__wasting_volumes",
+        "mass__wasting_clumps",
+    ):
+        np.testing.assert_allclose(grid.at_node[name], expected[name], err_msg=name)
+
+
+def test_distance_to_channel_uses_current_channel_nodes_field(make_grid):
+    """Distances to the channel are computed from the channel_nodes grid field
+    at each step, so a change to the field between steps is used."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["mass__wasting_potential"][65] = 1.0
+    grid.at_node["channel_nodes"][:] = 0
+    grid.at_node["channel_nodes"][5] = 1
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    np.testing.assert_allclose(lm._dist_to_channel[65], 50.0)
+
+    grid.at_node["channel_nodes"][:] = 0
+    grid.at_node["channel_nodes"][[66, 7]] = 1
+    lm.run_one_step()
+    np.testing.assert_allclose(lm._dist_to_channel[65], 10.0)
+    np.testing.assert_allclose(lm._dist_to_channel[5], np.hypot(20.0, 0.0))
+
+
+def test_distance_to_channel_with_no_channel_nodes(make_grid):
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["mass__wasting_potential"][65] = 1.0
+    grid.at_node["channel_nodes"][:] = 0
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    assert np.all(np.isinf(lm._dist_to_channel))
+
+
+OUTPUT_FIELDS = (
+    "mass__wasting_id",
+    "mass__wasting_events",
+    "mass__wasting_volumes",
+    "mass__wasting_clumps",
+)
+
+
+def test_outputs_cleared_when_step_has_no_landslides(make_grid):
+    """A step with no landslide cells leaves no landslides in the outputs."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["mass__wasting_potential"][[64, 65, 66]] = 1.0
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    assert len(lm.LSclump) == 1 and lm.LS_df["cell"].size == 1
+    for name in OUTPUT_FIELDS:
+        assert grid.at_node[name].any(), name
+
+    grid.at_node["mass__wasting_potential"][:] = 0.0
+    lm.run_one_step()
+    assert lm.LSclump == {}
+    assert all(values.size == 0 for values in lm.LS_df.values())
+    for name in OUTPUT_FIELDS:
+        assert not grid.at_node[name].any(), name
+
+
+def test_outputs_only_show_current_steps_landslides(make_grid):
+    """Clumps from an earlier step are not kept in mass__wasting_clumps."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["mass__wasting_potential"][[64, 65, 66]] = 1.0
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    first = np.flatnonzero(grid.at_node["mass__wasting_clumps"])
+
+    grid.at_node["mass__wasting_potential"][:] = 0.0
+    grid.at_node["mass__wasting_potential"][100] = 1.0
+    lm.run_one_step()
+    clumps = lm.LSclump[0]["cell"]
+    np.testing.assert_array_equal(np.flatnonzero(grid.at_node["mass__wasting_clumps"]), np.sort(clumps))
+    np.testing.assert_array_equal(np.flatnonzero(grid.at_node["mass__wasting_id"]), np.sort(clumps))
+    assert not np.isin(first, clumps).all()
+
+
+def test_output_fields_exist_after_a_step_with_no_landslides(make_grid):
+    """All output fields are on the grid even if no step found landslides."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    for name in OUTPUT_FIELDS:
+        assert name in grid.at_node and not grid.at_node[name].any(), name
+
+
+# --- clumps with shared downslope nodes ----------------------------------------
+# Planar N grid: every core node drains north (node + 12) and the channel is the
+# top row, so each downslope path runs straight up its column and stops at row 10
+# (within PartOfChannel_buffer, 10 m, of the channel). A few receivers are
+# redirected so that chosen paths meet.
+#
+# Chain: A = {26} (column 2), B = {28, 29} (columns 4, 5), C = {31} (column 7).
+#   A's path is turned at nodes 50 and 63 to join B's column-4 path at node 76;
+#   C's path is turned at nodes 67 and 78 to join B's column-5 path at node 89.
+#   B shares one run with A and another with C; A and C share nothing.
+# Path into a clump: A = {26, 27} (columns 2, 3); B = {62}, on A's column-2 path.
+
+CHAIN_REDIRECTS = {50: 63, 63: 76, 67: 78, 78: 89}
+CHAIN_A = [26, 38, 50, 63]
+CHAIN_B = [28, 29, 40, 41, 52, 53, 64, 65, 76, 77, 88, 89, 100, 101, 112, 113, 124, 125]
+CHAIN_C = [31, 43, 55, 67, 78]
+CHAIN_A_FULL = [26, 38, 50, 63, 76, 88, 100, 112, 124]
+CHAIN_C_FULL = [31, 43, 55, 67, 78, 89, 101, 113, 125]
+
+
+def make_shared_path_grid(make_grid, landslide_cells, redirects=None):
+    """Planar N grid with the channel along the top row, landslide potential 1
+    at landslide_cells (0 elsewhere) and receivers changed as in redirects."""
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["channel_nodes"][:] = 0
+    grid.at_node["channel_nodes"][grid.nodes_at_top_edge] = 1
+    grid.at_node["mass__wasting_potential"][landslide_cells] = 1.0
+    for node, receiver in (redirects or {}).items():
+        grid.at_node["flow__receiver_node"][node] = receiver
+    return grid
+
+
+def mapped_clumps(grid, combine):
+    lm = LandslideMapper(
+        grid,
+        mass_wasting_threshold=0.5,
+        MW_to_channel_threshold=1000.0,
+        combine_clumps_with_shared_downslope_nodes=combine,
+    )
+    lm.run_one_step()
+    return lm, [sorted(df["cell"].astype(int).tolist()) for df in lm.LSclump.values()]
+
+
+def test_shared_downslope_nodes_go_to_larger_clump(make_grid):
+    """False: B (2 landslide cells) is larger than A and C (1 each), so B keeps
+    both shared runs; A's and C's paths stop where they reach B's cells."""
+    grid = make_shared_path_grid(make_grid, [26, 28, 29, 31], CHAIN_REDIRECTS)
+    lm, clumps = mapped_clumps(grid, combine=False)
+    assert clumps == [CHAIN_A, CHAIN_B, CHAIN_C]
+    # every node is in at most one clump
+    np.testing.assert_array_equal(
+        np.flatnonzero(grid.at_node["mass__wasting_clumps"]), sorted(CHAIN_A + CHAIN_B + CHAIN_C)
+    )
+    np.testing.assert_array_equal(
+        lm.LS_df["vol [m^3]"], np.array([4, 18, 5]) * grid.dx**2 * 1.0
+    )
+
+
+def test_shared_downslope_nodes_tie_goes_to_first_clump(make_grid):
+    """False: A and C (1 landslide cell each) meet; with equal sizes the first
+    clump (lowest node id) keeps the shared run."""
+    # C's path turns at 67 and 78 into column 5, then at 89 and 100 into A's
+    # column-3 path (A = {27}): C reaches node 111
+    redirects = {67: 78, 78: 89, 89: 100, 100: 111}
+    grid = make_shared_path_grid(make_grid, [27, 31], redirects)
+    _, clumps = mapped_clumps(grid, combine=False)
+    assert clumps == [[27, 39, 51, 63, 75, 87, 99, 111, 123], [31, 43, 55, 67, 78, 89, 100]]
+
+
+def test_downslope_path_stops_at_other_clumps_landslide_cells(make_grid):
+    """False: landslide cells are reserved for their own clump, even from a
+    larger clump: A's column-2 path stops below B; B keeps its cells and the
+    cells below them."""
+    grid = make_shared_path_grid(make_grid, [26, 27, 62])
+    _, clumps = mapped_clumps(grid, combine=False)
+    column_3 = [27, 39, 51, 63, 75, 87, 99, 111, 123]
+    assert clumps == [sorted([26, 38, 50] + column_3), [62, 74, 86, 98, 110, 122]]
+
+
+def test_combine_clumps_with_shared_downslope_nodes_chain(make_grid):
+    """True: A shares with B and B with C, so all three become one clump with
+    every cell of their full downslope paths."""
+    grid = make_shared_path_grid(make_grid, [26, 28, 29, 31], CHAIN_REDIRECTS)
+    lm, clumps = mapped_clumps(grid, combine=True)
+    assert clumps == [sorted(set(CHAIN_A_FULL + CHAIN_B + CHAIN_C_FULL))]
+    assert lm.LS_df["cell"].size == 1
+    assert set(np.unique(grid.at_node["mass__wasting_clumps"])) == {0.0, 1.0}
+
+
+def test_combine_clumps_when_path_reaches_other_clumps_landslide_cells(make_grid):
+    """True: a path reaching another clump's landslide cells joins the clumps."""
+    grid = make_shared_path_grid(make_grid, [26, 27, 62])
+    _, clumps = mapped_clumps(grid, combine=True)
+    column_2 = [26, 38, 50, 62, 74, 86, 98, 110, 122]
+    column_3 = [27, 39, 51, 63, 75, 87, 99, 111, 123]
+    assert clumps == [sorted(column_2 + column_3)]
+
+
+@pytest.mark.parametrize("combine", [False, True])
+def test_clumps_without_shared_nodes_are_the_same_for_both_options(make_grid, combine):
+    """Clumps whose paths never meet are not changed by either option."""
+    grid = make_shared_path_grid(make_grid, [26, 29, 32])
+    _, clumps = mapped_clumps(grid, combine=combine)
+    assert clumps == [list(range(c, 120 + c % 12 + 1, 12)) for c in (26, 29, 32)]  # up to row 10
+
+
+def test_combine_option_default_is_false(make_grid):
+    grid = make_shared_path_grid(make_grid, [26])
+    assert LandslideMapper(grid).combine_clumps_with_shared_downslope_nodes is False
+
+
+# --- output structure (dicts of arrays, no pandas) -------------------------------
+CELL_KEYS = ["cell", "x location", "y location", "elevation [m]", "soil thickness [m]", "slope [m/m]"]
+
+
+def test_output_dicts_structure(make_grid):
+    """LSclump entries hold one value per cell, LS_df one value per clump; the
+    initiation cell is the lowest cell of its clump."""
+    grid = make_shared_path_grid(make_grid, [26, 28, 29, 31], CHAIN_REDIRECTS)
+    lm, _ = mapped_clumps(grid, combine=False)
+    assert list(lm.LS_df) == CELL_KEYS + ["vol [m^3]"]
+    assert lm.LS_df["cell"].dtype.kind == "i"
+    for k, clump in lm.LSclump.items():
+        assert list(clump) == CELL_KEYS
+        cells = clump["cell"]
+        assert cells.dtype.kind == "i"
+        assert all(values.shape == cells.shape for values in clump.values())
+        np.testing.assert_array_equal(clump["elevation [m]"], grid.at_node["topographic__elevation"][cells])
+        np.testing.assert_array_equal(clump["x location"], grid.node_x[cells])
+        low = cells[np.argmin(clump["elevation [m]"])]
+        assert lm.LS_df["cell"][k] == low
+        assert lm.LS_df["elevation [m]"][k] == grid.at_node["topographic__elevation"][low]
+    assert all(values.shape == (len(lm.LSclump),) for values in lm.LS_df.values())
+
+
+def test_mean_soil_thickness_ignores_nan(make_grid):
+    """As with pandas before: NaN soil thickness is left out of the mean."""
+    grid = make_shared_path_grid(make_grid, [26])
+    grid.at_node["soil__thickness"][[38, 50]] = [np.nan, 3.0]
+    lm, clumps = mapped_clumps(grid, combine=False)
+    n_cells = len(clumps[0])
+    expected = (1.0 * (n_cells - 2) + 3.0) / (n_cells - 1)
+    np.testing.assert_allclose(lm.LS_df["soil thickness [m]"][0], expected)
+
+
+def test_landslide_mapper_does_not_import_pandas():
+    import landlab.components.mass_wasting_router.landslide_mapper as module
+
+    assert "pd" not in vars(module) and "pandas" not in vars(module)

@@ -305,8 +305,6 @@ class MassWastingRouter(Component):
 
         ### class instance of LandslideMapper      
         self.Landslides = LM(self._grid,
-             Ct = Ct, 
-             BCt  = BCt,
              MW_to_channel_threshold = MW_to_channel_threshold, 
              mass_wasting_threshold = mass_wasting_threshold, 
              min_mw_cells = min_mw_cells,

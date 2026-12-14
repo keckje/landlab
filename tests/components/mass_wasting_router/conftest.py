@@ -6,6 +6,7 @@ import pytest
 
 from .landslide_mapper_test_grids import ASPECTS
 from .landslide_mapper_test_grids import TERRAINS
+from .landslide_mapper_test_grids import load_kunamaskt
 from .landslide_mapper_test_grids import make_terrain_grid
 
 
@@ -23,3 +24,9 @@ def terrain_grid(request):
 def make_grid():
     """Build a specific test grid, e.g. make_grid("convergent", "NE")."""
     return make_terrain_grid
+
+
+@pytest.fixture(scope="module")
+def kunamaskt_data():
+    """Saved Kunamaskt Creek mapper inputs and expected outputs."""
+    return load_kunamaskt()

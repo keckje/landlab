@@ -28,6 +28,8 @@ nodes.
 The builders are plain functions so that plotting scripts can import them.
 """
 
+import os
+
 import numpy as np
 
 from landlab import RasterModelGrid
@@ -143,3 +145,66 @@ def add_mapper_inputs(
         np.asarray(mass_wasting_potential, dtype=float), grid.number_of_nodes
     ).copy()
     return grid
+
+
+# --- Kunamaskt Creek (real-world regression test) ----------------------------
+# Inputs and expected LandslideMapper output saved by
+# code/landlab/LandslideMapper/make_kunamaskt_test_data.py, which runs
+# Kunamaskt_LP_LM_setup.py (DEM, soil depth, LandslideProbability, mapper).
+
+KUNAMASKT_DATA = os.path.join(os.path.dirname(__file__), "data", "kunamaskt_landslide_mapper.npz")
+
+KUNAMASKT_INPUT_FIELDS = (
+    "topographic__elevation",
+    "topographic__slope",
+    "soil__thickness",
+    "flow__receiver_node",
+    "channel_nodes",
+    "mass__wasting_potential",
+)
+
+
+def load_kunamaskt(path=KUNAMASKT_DATA):
+    """Load the saved Kunamaskt inputs and expected outputs (a dict of arrays)."""
+    with np.load(path) as data:
+        return {key: data[key] for key in data.files}
+
+
+def make_kunamaskt_grid(data):
+    """Rebuild the Kunamaskt grid with the mapper's input fields.
+
+    Flow directions, channel nodes and mass__wasting_potential are the saved
+    values; nothing is recomputed.
+    """
+    grid = RasterModelGrid(
+        tuple(data["shape"]),
+        xy_spacing=float(data["xy_spacing"]),
+        xy_of_lower_left=tuple(data["xy_of_lower_left"]),
+    )
+    grid.status_at_node[:] = data["status_at_node"]
+    for name in KUNAMASKT_INPUT_FIELDS:
+        grid.add_field(name, data[name].copy(), at="node")
+    return grid
+
+
+def kunamaskt_mapper_kwds(data, case):
+    """LandslideMapper keyword arguments for a case: 0 (setup script),
+    1 (threshold 0.8) or 2 (threshold 0.8, clumps sharing nodes combined)."""
+    return dict(
+        MW_to_channel_threshold=float(data["MW_to_channel_threshold"]),
+        mass_wasting_threshold=float(data["thresholds"][case]),
+        threshold_type=str(data["threshold_type"]),
+        min_mw_cells=int(data["min_mw_cells"]),
+        combine_clumps_with_shared_downslope_nodes=bool(data["combine"][case]),
+    )
+
+
+def kunamaskt_expected(data, case):
+    """Expected mapper output for a case; clumps as a list of node-id arrays."""
+    prefix = f"case{case}_"
+    starts = data[prefix + "clump_starts"]
+    out = {key[len(prefix):]: value for key, value in data.items() if key.startswith(prefix)}
+    out["clumps"] = [
+        data[prefix + "clump_cells"][b:e] for b, e in zip(starts[:-1], starts[1:])
+    ]
+    return out
