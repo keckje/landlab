@@ -396,12 +396,12 @@ class MassWastingRouter(Component):
         # run MRO
         ## map landslides, if any
         self.Landslides.run_one_step()
-        self.LS_df_dict[self._time_idx] = self.Landslides.LS_df.copy()
-        self.LSclump_dict[self._time_idx] = self.Landslides.LSclump.copy()
+        self.LS_df_dict[self._time_idx] = self.Landslides.LS_table.copy()
+        self.LSclump_dict[self._time_idx] = self.Landslides.LS_table_all_nodes.copy()
         # print('ran landslide mapper')
-        # print(self.Landslides.LS_df)
+        # print(self.Landslides.LS_table)
         
-        if self.Landslides.LS_df['cell'].size > 0: # any landslides mapped
+        if self.Landslides.LS_table['cell'].size > 0: # any landslides mapped
             
             ## run multi-flow director needed for debris flow routing
             self._multidirectionflowdirector()

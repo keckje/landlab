@@ -446,15 +446,15 @@ def test_kunamaskt_regression(kunamaskt_data, case):
     lm.run_one_step()
 
     np.testing.assert_array_equal(lm.LS_cells, expected["LS_cells"])
-    clumps = [clump["cell"] for clump in lm.LSclump.values()]
+    clumps = [clump["cell"] for clump in lm.LS_table_all_nodes.values()]
     assert len(clumps) == len(expected["clumps"]), (
         f"{len(clumps)} clumps, expected {len(expected['clumps'])}"
     )
     for k, (got, exp) in enumerate(zip(clumps, expected["clumps"])):
         np.testing.assert_array_equal(got, exp, err_msg=f"clump {k}")
-    assert list(lm.LS_df) == kunamaskt_data["LS_df_columns"].tolist()
-    LS_df_values = np.column_stack([lm.LS_df[key] for key in lm.LS_df]).astype(float)
-    np.testing.assert_allclose(LS_df_values, expected["LS_df_values"])
+    assert list(lm.LS_table) == kunamaskt_data["LS_table_columns"].tolist()
+    LS_table_values = np.column_stack([lm.LS_table[key] for key in lm.LS_table]).astype(float)
+    np.testing.assert_allclose(LS_table_values, expected["LS_table_values"])
     for name in (
         "mass__wasting_id",
         "mass__wasting_events",
@@ -508,14 +508,14 @@ def test_outputs_cleared_when_step_has_no_landslides(make_grid):
     grid.at_node["mass__wasting_potential"][[64, 65, 66]] = 1.0
     lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
     lm.run_one_step()
-    assert len(lm.LSclump) == 1 and lm.LS_df["cell"].size == 1
+    assert len(lm.LS_table_all_nodes) == 1 and lm.LS_table["cell"].size == 1
     for name in OUTPUT_FIELDS:
         assert grid.at_node[name].any(), name
 
     grid.at_node["mass__wasting_potential"][:] = 0.0
     lm.run_one_step()
-    assert lm.LSclump == {}
-    assert all(values.size == 0 for values in lm.LS_df.values())
+    assert lm.LS_table_all_nodes == {}
+    assert all(values.size == 0 for values in lm.LS_table.values())
     for name in OUTPUT_FIELDS:
         assert not grid.at_node[name].any(), name
 
@@ -532,7 +532,7 @@ def test_outputs_only_show_current_steps_landslides(make_grid):
     grid.at_node["mass__wasting_potential"][:] = 0.0
     grid.at_node["mass__wasting_potential"][100] = 1.0
     lm.run_one_step()
-    clumps = lm.LSclump[0]["cell"]
+    clumps = lm.LS_table_all_nodes[0]["cell"]
     np.testing.assert_array_equal(np.flatnonzero(grid.at_node["mass__wasting_clumps"]), np.sort(clumps))
     np.testing.assert_array_equal(np.flatnonzero(grid.at_node["mass__wasting_id"]), np.sort(clumps))
     assert not np.isin(first, clumps).all()
@@ -589,7 +589,7 @@ def mapped_clumps(grid, combine):
         combine_clumps_with_shared_downslope_nodes=combine,
     )
     lm.run_one_step()
-    return lm, [sorted(df["cell"].astype(int).tolist()) for df in lm.LSclump.values()]
+    return lm, [sorted(df["cell"].astype(int).tolist()) for df in lm.LS_table_all_nodes.values()]
 
 
 def test_shared_downslope_nodes_go_to_larger_clump(make_grid):
@@ -603,7 +603,7 @@ def test_shared_downslope_nodes_go_to_larger_clump(make_grid):
         np.flatnonzero(grid.at_node["mass__wasting_clumps"]), sorted(CHAIN_A + CHAIN_B + CHAIN_C)
     )
     np.testing.assert_array_equal(
-        lm.LS_df["vol [m^3]"], np.array([4, 18, 5]) * grid.dx**2 * 1.0
+        lm.LS_table["vol [m^3]"], np.array([4, 18, 5]) * grid.dx**2 * 1.0
     )
 
 
@@ -634,7 +634,7 @@ def test_combine_clumps_with_shared_downslope_nodes_chain(make_grid):
     grid = make_shared_path_grid(make_grid, [26, 28, 29, 31], CHAIN_REDIRECTS)
     lm, clumps = mapped_clumps(grid, combine=True)
     assert clumps == [sorted(set(CHAIN_A_FULL + CHAIN_B + CHAIN_C_FULL))]
-    assert lm.LS_df["cell"].size == 1
+    assert lm.LS_table["cell"].size == 1
     assert set(np.unique(grid.at_node["mass__wasting_clumps"])) == {0.0, 1.0}
 
 
@@ -665,13 +665,13 @@ CELL_KEYS = ["cell", "x location", "y location", "elevation [m]", "soil thicknes
 
 
 def test_output_dicts_structure(make_grid):
-    """LSclump entries hold one value per cell, LS_df one value per clump; the
+    """LS_table_all_nodes entries hold one value per cell, LS_table one value per clump; the
     initiation cell is the lowest cell of its clump."""
     grid = make_shared_path_grid(make_grid, [26, 28, 29, 31], CHAIN_REDIRECTS)
     lm, _ = mapped_clumps(grid, combine=False)
-    assert list(lm.LS_df) == CELL_KEYS + ["vol [m^3]"]
-    assert lm.LS_df["cell"].dtype.kind == "i"
-    for k, clump in lm.LSclump.items():
+    assert list(lm.LS_table) == CELL_KEYS + ["vol [m^3]"]
+    assert lm.LS_table["cell"].dtype.kind == "i"
+    for k, clump in lm.LS_table_all_nodes.items():
         assert list(clump) == CELL_KEYS
         cells = clump["cell"]
         assert cells.dtype.kind == "i"
@@ -679,9 +679,9 @@ def test_output_dicts_structure(make_grid):
         np.testing.assert_array_equal(clump["elevation [m]"], grid.at_node["topographic__elevation"][cells])
         np.testing.assert_array_equal(clump["x location"], grid.node_x[cells])
         low = cells[np.argmin(clump["elevation [m]"])]
-        assert lm.LS_df["cell"][k] == low
-        assert lm.LS_df["elevation [m]"][k] == grid.at_node["topographic__elevation"][low]
-    assert all(values.shape == (len(lm.LSclump),) for values in lm.LS_df.values())
+        assert lm.LS_table["cell"][k] == low
+        assert lm.LS_table["elevation [m]"][k] == grid.at_node["topographic__elevation"][low]
+    assert all(values.shape == (len(lm.LS_table_all_nodes),) for values in lm.LS_table.values())
 
 
 def test_mean_soil_thickness_ignores_nan(make_grid):
@@ -691,10 +691,122 @@ def test_mean_soil_thickness_ignores_nan(make_grid):
     lm, clumps = mapped_clumps(grid, combine=False)
     n_cells = len(clumps[0])
     expected = (1.0 * (n_cells - 2) + 3.0) / (n_cells - 1)
-    np.testing.assert_allclose(lm.LS_df["soil thickness [m]"][0], expected)
+    np.testing.assert_allclose(lm.LS_table["soil thickness [m]"][0], expected)
 
 
 def test_landslide_mapper_does_not_import_pandas():
     import landlab.components.mass_wasting_router.landslide_mapper as module
 
     assert "pd" not in vars(module) and "pandas" not in vars(module)
+
+
+# --- _MassWastingExtent ------------------------------------------------------------
+# Planar N grid with the channel along the top row (make_shared_path_grid): each
+# downslope path runs straight up its column and stops at row 10. A path's
+# distance is 10 m per cell on it: 90 m from row 2, 60 m from row 5.
+# Clumps are numbered by their lowest node id:
+# clump 0 = landslide cell {31} (row 2), clump 1 = {64, 65} (row 5).
+CLUMP0_FULL = [31, 43, 55, 67, 79, 91, 103, 115, 127]
+CLUMP1_FULL = [64, 65, 76, 77, 88, 89, 100, 101, 112, 113, 124, 125]
+
+
+def run_mass_wasting_extent(grid, **kwds):
+    """_MassWastingExtent after the setup run_one_step does before it"""
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5, **kwds)
+    lm._clear_outputs()
+    lm._update_distance_to_channel()
+    lm._MassWastingExtent()
+    return lm
+
+
+def clump_cells(lm):
+    return [clump["cell"].tolist() for clump in lm.LS_table_all_nodes.values()]
+
+
+def test_MassWastingExtent_outputs(make_grid):
+    """Every output, checked against values worked out by hand."""
+    grid = make_shared_path_grid(make_grid, [31, 64, 65])
+    grid.at_node["soil__thickness"][:] = 1.0 + grid.nodes.flatten() / 100.0
+    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=1000.0)
+
+    # cells of each clump: landslide cells plus their paths to row 10
+    assert clump_cells(lm) == [CLUMP0_FULL, CLUMP1_FULL]
+    for k, cells in enumerate([CLUMP0_FULL, CLUMP1_FULL]):
+        clump = lm.LS_table_all_nodes[k]
+        np.testing.assert_array_equal(clump["x location"], grid.node_x[cells])
+        np.testing.assert_array_equal(clump["y location"], grid.node_y[cells])
+        np.testing.assert_array_equal(
+            clump["elevation [m]"], grid.at_node["topographic__elevation"][cells]
+        )
+        np.testing.assert_array_equal(clump["soil thickness [m]"], 1.0 + np.array(cells) / 100.0)
+        np.testing.assert_array_equal(clump["slope [m/m]"], 0.7)
+
+    # LS_table: initiation cell = lowest cell (row 10; in clump 1, 124 and 125
+    # tie and the first is used), its location and elevation, mean soil
+    # thickness and slope, volume = mean soil thickness * cell area * cells
+    st = [1.0 + np.mean(CLUMP0_FULL) / 100.0, 1.0 + np.mean(CLUMP1_FULL) / 100.0]
+    np.testing.assert_array_equal(lm.LS_table["cell"], [127, 124])
+    np.testing.assert_array_equal(lm.LS_table["x location"], [70.0, 40.0])
+    np.testing.assert_array_equal(lm.LS_table["y location"], [100.0, 100.0])
+    np.testing.assert_array_equal(
+        lm.LS_table["elevation [m]"], grid.at_node["topographic__elevation"][[127, 124]]
+    )
+    np.testing.assert_allclose(lm.LS_table["soil thickness [m]"], st)
+    np.testing.assert_allclose(lm.LS_table["slope [m/m]"], [0.7, 0.7])
+    np.testing.assert_allclose(lm.LS_table["vol [m^3]"], [st[0] * 100.0 * 9, st[1] * 100.0 * 12])
+
+    # fields
+    clumps = np.zeros(grid.number_of_nodes)
+    clumps[CLUMP0_FULL], clumps[CLUMP1_FULL] = 1, 2
+    np.testing.assert_array_equal(grid.at_node["mass__wasting_clumps"], clumps)
+    events = np.zeros(grid.number_of_nodes, dtype=int)
+    events[[127, 124]] = 1
+    np.testing.assert_array_equal(grid.at_node["mass__wasting_events"], events)
+    volumes = np.zeros(grid.number_of_nodes)
+    volumes[[127, 124]] = lm.LS_table["vol [m^3]"]
+    np.testing.assert_array_equal(grid.at_node["mass__wasting_volumes"], volumes)
+    ids = np.zeros(grid.number_of_nodes, dtype=int)
+    ids[CLUMP0_FULL + CLUMP1_FULL] = 1  # every clump has id 1 for now
+    np.testing.assert_array_equal(grid.at_node["mass__wasting_id"], ids)
+
+
+@pytest.mark.parametrize(
+    "threshold, expected_cells, expected_initiation",
+    [
+        (59.9, [[31], [64, 65]], [31, 64]),  # both too far: landslide cells only
+        (60.0, [[31], CLUMP1_FULL], [31, 124]),  # clump 1 exactly at threshold: extends
+        (89.9, [[31], CLUMP1_FULL], [31, 124]),
+        (90.0, [CLUMP0_FULL, CLUMP1_FULL], [127, 124]),  # both extend
+    ],
+)
+def test_MassWastingExtent_MW_to_channel_threshold(
+    make_grid, threshold, expected_cells, expected_initiation
+):
+    """Downslope cells are added only if the clump's shortest path to the
+    channel network is <= MW_to_channel_threshold (60 m for clump 1, 90 m for
+    clump 0). The initiation cell is the lowest cell of what was mapped."""
+    grid = make_shared_path_grid(make_grid, [31, 64, 65])
+    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=threshold)
+    assert clump_cells(lm) == expected_cells
+    assert lm.LS_table["cell"].tolist() == expected_initiation
+
+
+def test_MassWastingExtent_PartOfChannel_buffer(make_grid):
+    """Paths stop at the first cell within PartOfChannel_buffer of the channel:
+    with 20 m, at row 9 (20 m from the top row) instead of row 10."""
+    grid = make_shared_path_grid(make_grid, [64, 65])
+    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=1000.0, PartOfChannel_buffer=20.0)
+    assert clump_cells(lm) == [CLUMP1_FULL[:-2]]
+    assert lm.LS_table["cell"].tolist() == [112]
+
+
+def test_MassWastingExtent_no_clump_meets_min_mw_cells(make_grid):
+    """There are landslide cells, but no clump has min_mw_cells cells: nothing
+    is mapped and every output is empty or zero."""
+    grid = make_shared_path_grid(make_grid, [31, 64])
+    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=1000.0, min_mw_cells=2)
+    assert lm.LS_cells.tolist() == [31, 64]
+    assert lm.LS_table_all_nodes == {}
+    assert all(values.size == 0 for values in lm.LS_table.values())
+    for name in OUTPUT_FIELDS:
+        assert not grid.at_node[name].any(), name

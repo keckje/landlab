@@ -32,19 +32,16 @@ class LandslideMapper(Component):
     
     Outputs (besides the mass__wasting_* fields):
 
-    LSclump : dict
+    LS_table_all_nodes : dict
         one entry per clump (keys 0, 1, ...); each is a dict of arrays with one
         value per cell of the clump: 'cell', 'x location', 'y location',
         'elevation [m]', 'soil thickness [m]', 'slope [m/m]'
-    LS_df : dict
-        a dict of arrays with one value per clump, ordered as LSclump: the
+    LS_table : dict
+        a dict of arrays with one value per clump, ordered as LS_table_all_nodes: the
         initiation cell (lowest cell of the clump) 'cell', 'x location',
         'y location', 'elevation [m]'; the clump's mean 'soil thickness [m]'
         and mean 'slope [m/m]'; and 'vol [m^3]' (mean soil thickness * cell
         area * number of cells). Arrays are empty if there are no landslides.
-
-    TODO:   1.look at replacing the NotDivergent function with the landlab convergence function
-            2.rethink how to combine clumps and remove them from the initial clump list
 
     """
 
@@ -172,8 +169,7 @@ class LandslideMapper(Component):
         if 'mass__wasting_clumps' in grid.at_node:
             self.mwclump = grid.at_node['mass__wasting_clumps']
         else:
-            self.mwclump = grid.add_zeros('node',
-                                        'mass__wasting_clumps')      
+            self.mwclump = grid.add_zeros('mass__wasting_clumps', at='node')      
 
         # channel_nodes is read from the grid at each step (see
         # _update_distance_to_channel), so it can change between steps
@@ -194,8 +190,8 @@ class LandslideMapper(Component):
         self._extractLSCells() # initial high landslide probability grid cells
         self.POCbuffer = PartOfChannel_buffer
         self._dist_to_channel = None # distance from every node to the channel network, set when there are landslides
-        self.LS_df = self._empty_LS_df()
-        self.LSclump = {} # initial empty
+        self.LS_table = self._empty_LS_table()
+        self.LS_table_all_nodes = {} # initial empty
 
 
     # output fields and their types; all are reset to zero at the start of each step
@@ -206,20 +202,20 @@ class LandslideMapper(Component):
         'mass__wasting_clumps': float,
     }
 
-    # keys of each LSclump entry (one value per cell) and of LS_df (one value per clump)
+    # keys of each LS_table_all_nodes entry (one value per cell) and of LS_table (one value per clump)
     _CELL_KEYS = ('cell', 'x location', 'y location', 'elevation [m]',
                   'soil thickness [m]', 'slope [m/m]')
-    _LS_DF_KEYS = _CELL_KEYS + ('vol [m^3]',)
+    _LS_TABLE_KEYS = _CELL_KEYS + ('vol [m^3]',)
 
     @classmethod
-    def _empty_LS_df(cls):
-        """LS_df with no clumps: every key, each an empty array"""
+    def _empty_LS_table(cls):
+        """LS_table with no clumps: every key, each an empty array"""
         return {key: np.array([], dtype=int if key == 'cell' else float)
-                for key in cls._LS_DF_KEYS}
+                for key in cls._LS_TABLE_KEYS}
 
     def _clear_outputs(self):
         """Reset the outputs of the previous step: the output fields are set to
-        zero (and added if missing) and LS_df and LSclump are emptied, so a
+        zero (and added if missing) and LS_table and LS_table_all_nodes are emptied, so a
         step with no landslides leaves no landslides in the outputs."""
         for name, dtype in self._OUTPUT_FIELDS.items():
             if name in self._grid.at_node:
@@ -227,8 +223,8 @@ class LandslideMapper(Component):
             else:
                 self._grid.add_zeros(name, at='node', dtype=dtype)
         self.mwclump = self._grid.at_node['mass__wasting_clumps']
-        self.LS_df = self._empty_LS_df()
-        self.LSclump = {}
+        self.LS_table = self._empty_LS_table()
+        self.LS_table_all_nodes = {}
 
     def _extractLSCells(self):
         '''extracts the node id numbers of all nodes whose mass__wasting_potential
@@ -508,7 +504,7 @@ class LandslideMapper(Component):
         downslope paths of its landslide cells (see _downslopecells).
 
         Clumps whose downslope paths meet are handled as set by
-        combine_clumps_with_shared_downslope_nodes:
+        the boolean parameter combine_clumps_with_shared_downslope_nodes:
 
         False - every node belongs to one clump. The landslide cells of all
             clumps are reserved first. Then clumps take their downslope cells,
@@ -522,7 +518,7 @@ class LandslideMapper(Component):
             chains (A shares with B and B with C: one clump). Merged clumps are
             ordered by their first clump.
 
-        If no clumps share nodes, both give the same result.
+        If no clumps share nodes, True and False give the same result.
 
         Returns a list of sorted node-id arrays.
         """
@@ -569,25 +565,25 @@ class LandslideMapper(Component):
         return extents
 
     def _MassWastingExtent(self):
-        """maps hillslope scale landslides from a raster model grid fields of
-        topographic elevation and landslide factor of saftey or landslide probability
+        """maps hillslope scale landslides from raster model grid fields of
+        topographic elevation and hillslope factor of saftey or landslide probability
         """
 
         clumps = self._clumps()
 
         if len(clumps) > 0: # if any landslide clumps, run the following:
 
-            # LSclump - for each clump, the attributes of each of its cells
+            # LS_table_all_nodes - for each clump, the attributes of each of its cells
             # (landslide cells plus the downslope cells that fail with them;
             # shared downslope cells handled as set by
             # combine_clumps_with_shared_downslope_nodes)
             z = self._grid.at_node['topographic__elevation']
             soil = self._grid.at_node['soil__thickness']
             slope = self._grid.at_node['topographic__slope']
-            LSclump = {}
+            LS_table_all_nodes = {}
             for c, cells in enumerate(self._clump_extents(clumps)):
                 cells = np.asarray(cells, dtype=int)
-                LSclump[c] = {'cell': cells,
+                LS_table_all_nodes[c] = {'cell': cells,
                               'x location': self._grid.node_x[cells],
                               'y location': self._grid.node_y[cells],
                               'elevation [m]': z[cells],
@@ -596,12 +592,12 @@ class LandslideMapper(Component):
 
                 # modify DEM and soil thickness in mapper? No, leave this for runout model
 
-            # LS_df - one value per clump: the initiation cell (lowest cell of
+            # LS_table - one value per clump: the initiation cell (lowest cell of
             # the clump; the first one if tied) and its location and
             # elevation, the clump's mean soil thickness and slope, and volume
             cellarea = self._grid.area_of_cell[0]
-            LS = {key: [] for key in self._LS_DF_KEYS}
-            for clump in LSclump.values():
+            LS = {key: [] for key in self._LS_TABLE_KEYS}
+            for clump in LS_table_all_nodes.values():
                 low = np.argmin(clump['elevation [m]'])
                 for key in ('cell', 'x location', 'y location', 'elevation [m]'):
                     LS[key].append(clump[key][low])
@@ -609,18 +605,16 @@ class LandslideMapper(Component):
                 LS['soil thickness [m]'].append(st)
                 LS['slope [m/m]'].append(_nanmean(clump['slope [m/m]']))
                 LS['vol [m^3]'].append(st * cellarea * clump['cell'].size)
-            LS_df = {key: np.array(values, dtype=int if key == 'cell' else float)
+            LS_table = {key: np.array(values, dtype=int if key == 'cell' else float)
                      for key, values in LS.items()}
 
             #create mass__wasting_clumps field
-            for c, clump in enumerate(LSclump.values()):
+            for c, clump in enumerate(LS_table_all_nodes.values()):
                 self.mwclump[clump['cell']] = c+1 #plus one so that first value is 1
     
             self.grid.at_node['mass__wasting_clumps'] = self.mwclump
-            self.LS_df = LS_df
-            self.LSclump = LSclump
-            # self.LS_df_dict[self._time_idx] = LS_df.copy()
-            # self.LSclump_dict[self._time_idx] = LSclump.copy(); print('SAVED A CLUMP')
+            self.LS_table = LS_table
+            self.LS_table_all_nodes = LS_table_all_nodes
      
             # prepare raster model grid fields "mass__wasting_events", "mass__wasting_volumes"
             # and "mass__wasting_ids"
@@ -629,8 +623,8 @@ class LandslideMapper(Component):
             mw_events_volumes = np.zeros(np.hstack(self._grid.nodes).shape[0])
             mw_event_ids = np.zeros(np.hstack(self._grid.nodes).shape[0])
     
-            ivL = self.LS_df['vol [m^3]'] # initial volume list
-            innL = self.LS_df['cell'] # initial node number list
+            ivL = self.LS_table['vol [m^3]'] # initial volume list
+            innL = self.LS_table['cell'] # initial node number list
             
             #ls clump
             mw_events[innL] = 1
@@ -640,13 +634,14 @@ class LandslideMapper(Component):
             self._grid.at_node["mass__wasting_volumes"] = mw_events_volumes
             
             mw_id = 1
-            for key in self.LSclump:
+            for key in self.LS_table_all_nodes:
                 
-                nds = self.LSclump[key]['cell']
+                nds = self.LS_table_all_nodes[key]['cell']
                 mw_event_ids[nds] = mw_id
                 # mw_id+=1
-                
-            self._grid.at_node["mass__wasting_id"] = mw_event_ids.astype(int) # need to check for clumps, update mass__wasting_id with zeros if no clumps
+            
+            # need to check for clumps, update mass__wasting_id with zeros if no clumps
+            self._grid.at_node["mass__wasting_id"] = mw_event_ids.astype(int)
         else:
             self._grid.at_node["mass__wasting_id"] =  np.zeros(self._grid.number_of_nodes).astype(int)
 
@@ -654,7 +649,7 @@ class LandslideMapper(Component):
         """map hillslope scale landslides from the grid of landslide potential
         values.
 
-        The outputs (LS_df, LSclump and the mass__wasting_id, _events,
+        The outputs (LS_table, LS_table_all_nodes and the mass__wasting_id, _events,
         _volumes and _clumps fields) are cleared first, so they only describe
         this step's landslides; if there are none, they are empty or zero.
         """
