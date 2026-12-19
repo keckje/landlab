@@ -12,7 +12,7 @@ from .landslide_mapper_test_grids import kunamaskt_mapper_kwds
 from .landslide_mapper_test_grids import make_kunamaskt_grid
 
 
-# --- _extractLSCells ---------------------------------------------------------
+# --- _extract_ls_cells ---------------------------------------------------------
 # All on the planar N terrain. A node is extracted when its potential is
 # >= threshold ("greater_than") or <= threshold ("less_than"); a value equal
 # to the threshold is extracted.
@@ -38,7 +38,7 @@ CORE_NODES = ALL_NODES[(_ROWS >= 1) & (_ROWS <= 10) & (_COLS >= 1) & (_COLS <= 1
     ],
     ids=["test1-greater_than", "test2-less_than", "test3-none", "test4-all-equal"],
 )
-def test_extractLSCells(
+def test_extract_ls_cells(
     make_grid, threshold_type, threshold, background, landslide_nodes, landslide_value, expected
 ):
     grid = make_grid("planar", "N")
@@ -46,7 +46,7 @@ def test_extractLSCells(
     potential[np.asarray(landslide_nodes, dtype=int)] = landslide_value
     add_mapper_inputs(grid, potential)
 
-    # _extractLSCells runs when the component is instantiated
+    # _extract_ls_cells runs when the component is instantiated
     lm = LandslideMapper(
         grid, mass_wasting_threshold=threshold, threshold_type=threshold_type
     )
@@ -54,10 +54,10 @@ def test_extractLSCells(
 
     mask = np.zeros(grid.number_of_nodes, dtype=bool)
     mask[np.asarray(expected, dtype=int)] = True
-    np.testing.assert_array_equal(lm._this_timesteps_landslides, mask)
+    np.testing.assert_array_equal(lm._is_landslide, mask)
 
 
-def test_extractLSCells_greater_than_equal_to_threshold(make_grid):
+def test_extract_ls_cells_greater_than_equal_to_threshold(make_grid):
     """Test 5: every node equals the threshold, so every core node is extracted."""
     grid = make_grid("planar", "N")
     add_mapper_inputs(grid, 0.9)
@@ -65,7 +65,7 @@ def test_extractLSCells_greater_than_equal_to_threshold(make_grid):
     np.testing.assert_array_equal(lm.LS_cells, CORE_NODES)
 
 
-def test_extractLSCells_bad_threshold_type(make_grid):
+def test_extract_ls_cells_bad_threshold_type(make_grid):
     """Test 6: an unknown threshold_type raises a ValueError."""
     grid = make_grid("planar", "N")
     add_mapper_inputs(grid, 1.0)
@@ -77,7 +77,7 @@ def test_extractLSCells_bad_threshold_type(make_grid):
     "threshold_type, threshold, background, landslide_value",
     [("greater_than", 0.99, 0.8, 1.0), ("less_than", 1.0, 1.3, 1.0)],
 )
-def test_extractLSCells_nan_never_extracted(
+def test_extract_ls_cells_nan_never_extracted(
     make_grid, threshold_type, threshold, background, landslide_value
 ):
     """Test 7: NaN (no data) nodes are never extracted, for either threshold type."""
@@ -90,7 +90,7 @@ def test_extractLSCells_nan_never_extracted(
     np.testing.assert_array_equal(lm.LS_cells, [88, 99, 100])
 
 
-def test_extractLSCells_only_core_nodes(make_grid):
+def test_extract_ls_cells_only_core_nodes(make_grid):
     """Test 8: only core nodes are extracted, even when boundary nodes meet the threshold.
 
     Left, right and bottom edges are closed and the top edge (downslope on the
@@ -108,7 +108,7 @@ def test_extractLSCells_only_core_nodes(make_grid):
     np.testing.assert_array_equal(lm.LS_cells, expected)
 
 
-def test_extractLSCells_updates_each_step(make_grid):
+def test_extract_ls_cells_updates_each_step(make_grid):
     """Test 9: run_one_step re-extracts from the current mass__wasting_potential.
 
     Step 1: nodes 88, 99, 100 meet the threshold.
@@ -134,7 +134,7 @@ def test_extractLSCells_updates_each_step(make_grid):
     np.testing.assert_array_equal(lm.LS_cells, np.array([], dtype=int))
 
 
-# --- AdjCells -----------------------------------------------------------------
+# --- adjacent_cells -----------------------------------------------------------------
 # On the planar N terrain (12 x 12). Positions are clockwise from north, with
 # north up the grid rows (node + 12): 0 N, 1 NE, 2 E, 3 SE, 4 S, 5 SW, 6 W, 7 NW.
 
@@ -170,14 +170,14 @@ def planar_n_mapper(make_grid):
         "left_side", "inside_grid",
     ],
 )
-def test_AdjCells(planar_n_mapper, node, expected_ac, expected_acn):
-    ac, acn = planar_n_mapper.AdjCells(node)
+def test_adjacent_cells(planar_n_mapper, node, expected_ac, expected_acn):
+    ac, acn = planar_n_mapper.adjacent_cells(node)
     np.testing.assert_array_equal(ac, expected_ac)
     np.testing.assert_array_equal(acn, expected_acn)
 
 
 @pytest.mark.parametrize("shape", [(5, 7), (7, 5), (3, 3), (3, 8)])
-def test_AdjCells_every_node(shape):
+def test_adjacent_cells_every_node(shape):
     """On grids of several shapes (non-square, and small grids where every node
     is on an edge), every node's neighbors are exactly the existing nodes at the
     8 surrounding positions, each with the right position number."""
@@ -194,11 +194,11 @@ def test_AdjCells_every_node(shape):
             for pos, (dc, dr) in POSITION_OFFSET.items()
             if 0 <= row + dr < nrows and 0 <= col + dc < ncols
         ]
-        ac, acn = lm.AdjCells(node)
+        ac, acn = lm.adjacent_cells(node)
         assert list(zip(acn, ac)) == expected, f"node {node}"
 
 
-def test_AdjCells_lists_closed_neighbors(make_grid):
+def test_adjacent_cells_lists_closed_neighbors(make_grid):
     """Neighbors are found from the grid geometry only: closed neighbors are
     still listed (closed nodes are never landslide cells and have no flow
     direction, which is how the mapper excludes them)."""
@@ -206,15 +206,15 @@ def test_AdjCells_lists_closed_neighbors(make_grid):
     grid.status_at_node[[64, 66, 77]] = grid.BC_NODE_IS_CLOSED
     add_mapper_inputs(grid, 0.0)
     lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
-    ac, acn = lm.AdjCells(65)
+    ac, acn = lm.adjacent_cells(65)
     assert ac == [77, 78, 66, 54, 53, 52, 64, 76]
     assert acn == [0, 1, 2, 3, 4, 5, 6, 7]
 
 
-# --- NotDivergent -------------------------------------------------------------
-# NotDivergent(n, ac, acn) returns, for each adjacent cell from AdjCells(n),
+# --- not_divergent -------------------------------------------------------------
+# not_divergent(n, ac, acn) returns, for each adjacent cell from adjacent_cells(n),
 # whether that cell is not divergent from n: it flows parallel to n or angles
-# toward n's flow line. Results are listed in AdjCells order (by position,
+# toward n's flow line. Results are listed in adjacent_cells order (by position,
 # clockwise from N).
 
 
@@ -270,17 +270,17 @@ def test_AdjCells_lists_closed_neighbors(make_grid):
         "test14-convergent-E-30",
     ],
 )
-def test_NotDivergent(make_grid, terrain, aspect, node, expected):
+def test_not_divergent(make_grid, terrain, aspect, node, expected):
     grid = make_grid(terrain, aspect)
     add_mapper_inputs(grid, 0.0)
     lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
 
-    ac, acn = lm.AdjCells(node)
-    np.testing.assert_array_equal(lm.NotDivergent(node, ac, acn), expected)
+    ac, acn = lm.adjacent_cells(node)
+    np.testing.assert_array_equal(lm.not_divergent(node, ac, acn), expected)
 
 
 def _expected_not_divergent(grid, center, neighbor):
-    """The NotDivergent rule, written independently of the component.
+    """The not_divergent rule, written independently of the component.
 
     c: the center's flow step, p: the neighbor's offset from the center,
     d: the neighbor's flow step, in (column, row) node steps. A neighbor is
@@ -311,8 +311,8 @@ def _expected_not_divergent(grid, center, neighbor):
     return bool(d @ c >= 0 and abs(cross(c, t)) <= abs(cross(c, p)) and t @ c >= 0)
 
 
-def test_NotDivergent_every_core_node(terrain_grid):
-    """On each of the 24 test grids, NotDivergent agrees with the rule at every
+def test_not_divergent_every_core_node(terrain_grid):
+    """On each of the 24 test grids, not_divergent agrees with the rule at every
     core node (so every center flow direction and every edge case is covered)."""
     _, _, grid = terrain_grid
     add_mapper_inputs(grid, 0.0)
@@ -321,24 +321,24 @@ def test_NotDivergent_every_core_node(terrain_grid):
 
     for node in grid.core_nodes:
         assert receiver[node] != node, f"core node {node} has no flow direction"
-        ac, acn = lm.AdjCells(node)
+        ac, acn = lm.adjacent_cells(node)
         expected = [_expected_not_divergent(grid, node, a) for a in ac]
         np.testing.assert_array_equal(
-            lm.NotDivergent(node, ac, acn), expected, err_msg=f"node {node}"
+            lm.not_divergent(node, ac, acn), expected, err_msg=f"node {node}"
         )
 
 
-def test_NotDivergent_missing_neighbor_is_never_accepted(make_grid):
+def test_not_divergent_missing_neighbor_is_never_accepted(make_grid):
     """-1 (landlab's marker for a missing neighbor) is never accepted, so
     landlab's adjacent-node arrays can be passed in unfiltered."""
     grid = make_grid("planar", "N")
     add_mapper_inputs(grid, 0.0)
     lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
     # node 65's straight neighbors, then a missing one
-    np.testing.assert_array_equal(lm.NotDivergent(65, [77, 66, 53, 64, -1]), [True] * 4 + [False])
+    np.testing.assert_array_equal(lm.not_divergent(65, [77, 66, 53, 64, -1]), [True] * 4 + [False])
 
 
-def test_NotDivergent_pit_accepts_only_neighbors_draining_into_it(make_grid):
+def test_not_divergent_pit_accepts_only_neighbors_draining_into_it(make_grid):
     """A core node that drains to itself (a pit) accepts exactly the neighbors
     that drain into it."""
     grid = make_grid("convergent", "N")
@@ -350,15 +350,15 @@ def test_NotDivergent_pit_accepts_only_neighbors_draining_into_it(make_grid):
     assert receiver[65] == 65
 
     lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
-    ac, acn = lm.AdjCells(65)
+    ac, acn = lm.adjacent_cells(65)
     expected = receiver[ac] == 65
     assert expected.any() and not expected.all()
-    np.testing.assert_array_equal(lm.NotDivergent(65, ac, acn), expected)
+    np.testing.assert_array_equal(lm.not_divergent(65, ac, acn), expected)
 
 
 def test_clump_links_match_per_cell_rule(make_grid):
     """The vectorized links between landslide cells are exactly the per-cell
-    groups from GroupAdjacentLScells."""
+    groups from group_adjacent_ls_cells."""
     rng = np.random.default_rng(0)
     for terrain, aspect in [("convergent", "SE"), ("divergent", "W"), ("planar", "NE")]:
         grid = make_grid(terrain, aspect)
@@ -367,7 +367,7 @@ def test_clump_links_match_per_cell_rule(make_grid):
         cells, neighbors = lm._clump_links()
         links = set(zip(cells.tolist(), neighbors.tolist()))
         expected = {
-            (int(v), int(u)) for v in lm.LS_cells for u in lm.GroupAdjacentLScells(v)[1:]
+            (int(v), int(u)) for v in lm.LS_cells for u in lm.group_adjacent_ls_cells(v)[1:]
         }
         assert links == expected, (terrain, aspect)
 
@@ -493,6 +493,81 @@ def test_distance_to_channel_with_no_channel_nodes(make_grid):
     assert np.all(np.isinf(lm._dist_to_channel))
 
 
+def count_distance_computations(monkeypatch):
+    """Count the k-d trees built for distances to the channel."""
+    from landlab.components.mass_wasting_router import landslide_mapper
+
+    built = []
+    real_tree = landslide_mapper.cKDTree
+
+    def counting_tree(*args, **kwds):
+        built.append(1)
+        return real_tree(*args, **kwds)
+
+    monkeypatch.setattr(landslide_mapper, "cKDTree", counting_tree)
+    return built
+
+
+def test_distance_to_channel_not_recomputed_if_channel_nodes_unchanged(
+    make_grid, monkeypatch
+):
+    """Distances are computed once and reused while channel_nodes is the same,
+    also if the field is replaced by an array with the same channel nodes."""
+    built = count_distance_computations(monkeypatch)
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["mass__wasting_potential"][65] = 1.0
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    dist = lm._dist_to_channel
+    lm.run_one_step()
+    grid.at_node["channel_nodes"] = grid.at_node["channel_nodes"].copy()
+    lm.run_one_step()
+    assert len(built) == 1
+    assert lm._dist_to_channel is dist
+
+
+def test_distance_to_channel_recomputed_if_channel_nodes_change(
+    make_grid, monkeypatch
+):
+    """A change to channel_nodes, in place or by replacing the field, makes the
+    distances be recomputed; changing it back recomputes them again."""
+    built = count_distance_computations(monkeypatch)
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    grid.at_node["mass__wasting_potential"][65] = 1.0
+    grid.at_node["channel_nodes"][:] = 0
+    grid.at_node["channel_nodes"][5] = 1
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    np.testing.assert_allclose(lm._dist_to_channel[65], 50.0)
+
+    grid.at_node["channel_nodes"][66] = 1  # in place
+    lm.run_one_step()
+    np.testing.assert_allclose(lm._dist_to_channel[65], 10.0)
+
+    channel = np.zeros(grid.number_of_nodes)
+    channel[5] = 1
+    grid.at_node["channel_nodes"] = channel  # replaced
+    lm.run_one_step()
+    np.testing.assert_allclose(lm._dist_to_channel[65], 50.0)
+    assert len(built) == 3
+
+
+def test_distance_to_channel_not_computed_without_landslides(make_grid, monkeypatch):
+    """Steps with no landslide cells do not compute distances; the first step
+    with landslides does."""
+    built = count_distance_computations(monkeypatch)
+    grid = make_grid("planar", "N")
+    add_mapper_inputs(grid, 0.0)
+    lm = LandslideMapper(grid, mass_wasting_threshold=0.5)
+    lm.run_one_step()
+    assert len(built) == 0 and lm._dist_to_channel is None
+    grid.at_node["mass__wasting_potential"][65] = 1.0
+    lm.run_one_step()
+    assert len(built) == 1
+
+
 OUTPUT_FIELDS = (
     "mass__wasting_id",
     "mass__wasting_events",
@@ -551,7 +626,7 @@ def test_output_fields_exist_after_a_step_with_no_landslides(make_grid):
 # --- clumps with shared downslope nodes ----------------------------------------
 # Planar N grid: every core node drains north (node + 12) and the channel is the
 # top row, so each downslope path runs straight up its column and stops at row 10
-# (within PartOfChannel_buffer, 10 m, of the channel). A few receivers are
+# (within part_of_channel_buffer, 10 m, of the channel). A few receivers are
 # redirected so that chosen paths meet.
 #
 # Chain: A = {26} (column 2), B = {28, 29} (columns 4, 5), C = {31} (column 7).
@@ -585,7 +660,7 @@ def mapped_clumps(grid, combine):
     lm = LandslideMapper(
         grid,
         mass_wasting_threshold=0.5,
-        MW_to_channel_threshold=1000.0,
+        mw_to_channel_threshold=1000.0,
         combine_clumps_with_shared_downslope_nodes=combine,
     )
     lm.run_one_step()
@@ -700,7 +775,7 @@ def test_landslide_mapper_does_not_import_pandas():
     assert "pd" not in vars(module) and "pandas" not in vars(module)
 
 
-# --- _MassWastingExtent ------------------------------------------------------------
+# --- _mass_wasting_extent ------------------------------------------------------------
 # Planar N grid with the channel along the top row (make_shared_path_grid): each
 # downslope path runs straight up its column and stops at row 10. A path's
 # distance is 10 m per cell on it: 90 m from row 2, 60 m from row 5.
@@ -711,11 +786,11 @@ CLUMP1_FULL = [64, 65, 76, 77, 88, 89, 100, 101, 112, 113, 124, 125]
 
 
 def run_mass_wasting_extent(grid, **kwds):
-    """_MassWastingExtent after the setup run_one_step does before it"""
+    """_mass_wasting_extent after the setup run_one_step does before it"""
     lm = LandslideMapper(grid, mass_wasting_threshold=0.5, **kwds)
     lm._clear_outputs()
     lm._update_distance_to_channel()
-    lm._MassWastingExtent()
+    lm._mass_wasting_extent()
     return lm
 
 
@@ -723,11 +798,11 @@ def clump_cells(lm):
     return [clump["cell"].tolist() for clump in lm.LS_table_all_nodes.values()]
 
 
-def test_MassWastingExtent_outputs(make_grid):
+def test_mass_wasting_extent_outputs(make_grid):
     """Every output, checked against values worked out by hand."""
     grid = make_shared_path_grid(make_grid, [31, 64, 65])
     grid.at_node["soil__thickness"][:] = 1.0 + grid.nodes.flatten() / 100.0
-    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=1000.0)
+    lm = run_mass_wasting_extent(grid, mw_to_channel_threshold=1000.0)
 
     # cells of each clump: landslide cells plus their paths to row 10
     assert clump_cells(lm) == [CLUMP0_FULL, CLUMP1_FULL]
@@ -779,32 +854,32 @@ def test_MassWastingExtent_outputs(make_grid):
         (90.0, [CLUMP0_FULL, CLUMP1_FULL], [127, 124]),  # both extend
     ],
 )
-def test_MassWastingExtent_MW_to_channel_threshold(
+def test_mass_wasting_extent_mw_to_channel_threshold(
     make_grid, threshold, expected_cells, expected_initiation
 ):
     """Downslope cells are added only if the clump's shortest path to the
-    channel network is <= MW_to_channel_threshold (60 m for clump 1, 90 m for
+    channel network is <= mw_to_channel_threshold (60 m for clump 1, 90 m for
     clump 0). The initiation cell is the lowest cell of what was mapped."""
     grid = make_shared_path_grid(make_grid, [31, 64, 65])
-    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=threshold)
+    lm = run_mass_wasting_extent(grid, mw_to_channel_threshold=threshold)
     assert clump_cells(lm) == expected_cells
     assert lm.LS_table["cell"].tolist() == expected_initiation
 
 
-def test_MassWastingExtent_PartOfChannel_buffer(make_grid):
-    """Paths stop at the first cell within PartOfChannel_buffer of the channel:
+def test_mass_wasting_extent_part_of_channel_buffer(make_grid):
+    """Paths stop at the first cell within part_of_channel_buffer of the channel:
     with 20 m, at row 9 (20 m from the top row) instead of row 10."""
     grid = make_shared_path_grid(make_grid, [64, 65])
-    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=1000.0, PartOfChannel_buffer=20.0)
+    lm = run_mass_wasting_extent(grid, mw_to_channel_threshold=1000.0, part_of_channel_buffer=20.0)
     assert clump_cells(lm) == [CLUMP1_FULL[:-2]]
     assert lm.LS_table["cell"].tolist() == [112]
 
 
-def test_MassWastingExtent_no_clump_meets_min_mw_cells(make_grid):
+def test_mass_wasting_extent_no_clump_meets_min_mw_cells(make_grid):
     """There are landslide cells, but no clump has min_mw_cells cells: nothing
     is mapped and every output is empty or zero."""
     grid = make_shared_path_grid(make_grid, [31, 64])
-    lm = run_mass_wasting_extent(grid, MW_to_channel_threshold=1000.0, min_mw_cells=2)
+    lm = run_mass_wasting_extent(grid, mw_to_channel_threshold=1000.0, min_mw_cells=2)
     assert lm.LS_cells.tolist() == [31, 64]
     assert lm.LS_table_all_nodes == {}
     assert all(values.size == 0 for values in lm.LS_table.values())

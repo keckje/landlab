@@ -191,7 +191,7 @@ def kunamaskt_mapper_kwds(data, case):
     """LandslideMapper keyword arguments for a case: 0 (setup script),
     1 (threshold 0.8) or 2 (threshold 0.8, clumps sharing nodes combined)."""
     return dict(
-        MW_to_channel_threshold=float(data["MW_to_channel_threshold"]),
+        mw_to_channel_threshold=float(data["MW_to_channel_threshold"]),
         mass_wasting_threshold=float(data["thresholds"][case]),
         threshold_type=str(data["threshold_type"]),
         min_mw_cells=int(data["min_mw_cells"]),
